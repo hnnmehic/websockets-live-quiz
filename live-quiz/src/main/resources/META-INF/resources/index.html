@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <title>Live Quiz</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 20px; }
+    h1   { color: #333; }
+    #log { background: #f4f4f4; padding: 10px; height: 150px; overflow-y: auto;
+           border: 1px solid #ccc; margin-bottom: 16px; font-size: 0.85em; }
+    .section { margin-bottom: 20px; padding: 16px; border: 1px solid #ddd; border-radius: 8px; }
+    button { padding: 8px 16px; cursor: pointer; margin-right: 8px; }
+    input  { padding: 8px; width: 200px; }
+    .option-btn { display: block; margin: 8px 0; width: 100%; padding: 10px;
+                  font-size: 1em; background: #e8f0fe; border: 1px solid #4a90e2; border-radius: 6px; }
+    .option-btn:hover { background: #4a90e2; color: white; }
+    #leaderboard td, #leaderboard th { padding: 6px 12px; border-bottom: 1px solid #eee; }
+  </style>
+</head>
+<body>
+
+<h1>🎯 Live Quiz</h1>
+
+<!-- Verbindung & Beitreten -->
+<div class="section">
+  <h3>Verbinden</h3>
+  <input type="text" id="nameInput" placeholder="Dein Name">
+  <button onclick="connect()">Verbinden & Beitreten</button>
+  <span id="status" style="color:gray"> ● Getrennt</span>
+</div>
+
+<!-- Host: Frage stellen -->
+<div class="section">
+  <h3>Host: Frage stellen</h3>
+  <input type="text" id="questionText" placeholder="Frage..." style="width:100%;margin-bottom:8px">
+  <input type="text" id="opt1" placeholder="Option 1 (korrekt)" style="width:45%">
+  <input type="text" id="opt2" placeholder="Option 2" style="width:45%">
+  <input type="text" id="opt3" placeholder="Option 3" style="width:45%;margin-top:6px">
+  <input type="text" id="opt4" placeholder="Option 4" style="width:45%">
+  <br><br>
+  <button onclick="sendQuestion()">Frage senden</button>
+  <small>Hinweis: Option 1 wird als korrekte Antwort gewertet.</small>
+</div>
+
+<!-- Frage anzeigen & beantworten -->
+<div class="section" id="questionSection" style="display:none">
+  <h3 id="questionText2"></h3>
+  <div id="optionsContainer"></div>
+</div>
+
+<!-- Ergebnis -->
+<div class="section" id="resultSection" style="display:none">
+  <h3>Ergebnis</h3>
+  <p id="correctAnswerText"></p>
+  <table id="leaderboard">
+    <thead><tr><th>#</th><th>Name</th><th>Punkte</th></tr></thead>
+    <tbody id="leaderboardBody"></tbody>
+  </table>
+</div>
+
+<!-- Log -->
+<div class="section">
+  <h3>Server-Nachrichten</h3>
+  <div id="log"></div>
+</div>
+
+<script>
+  let ws = null;
+
+  function connect() {
+    const name = document.getElementById("nameInput").value.trim();
+    if (!name) { alert("Bitte Namen eingeben!"); return; }
+
+    // WebSocket-Verbindung öffnen (ws:// für plain, wss:// für TLS)
+    ws = new WebSocket("ws://localhost:8080/quiz");
+
+    // Callback: Verbindung erfolgreich hergestellt
+    ws.onopen = () => {
+      document.getElementById("status").textContent = " ● Verbunden";
+      document.getElementById("status").style.color = "green";
+      log("Verbindung hergestellt!");
+
+      // Sofort den Namen senden, um dem Spiel beizutreten
+      ws.send(JSON.stringify({ type: "join", name: name }));
+    };
+
+    // Callback: Nachricht vom Server empfangen
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      log("Server: " + event.data);
+
+      if (data.type === "question") {
+        showQuestion(data);
+      } else if (data.type === "result") {
+        showResult(data);
+      }
+    };
+
+    // Callback: Verbindung getrennt
+    ws.onclose = () => {
+      document.getElementById("status").textContent = " ● Getrennt";
+      document.getElementById("status").style.color = "gray";
+      log("Verbindung getrennt.");
+    };
+
+    // Callback: Fehler
+    ws.onerror = (err) => log("Fehler: " + err);
+  }
+
+  function sendQuestion() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) { alert("Nicht verbunden!"); return; }
+
+    const text    = document.getElementById("questionText").value;
+    const options = [
+      document.getElementById("opt1").value,
+      document.getElementById("opt2").value,
+      document.getElementById("opt3").value,
+      document.getElementById("opt4").value,
+    ].filter(o => o.trim() !== "");
+
+    ws.send(JSON.stringify({
+      type: "question",
+      text: text,
+      options: options,
+      correctAnswer: options[0] // Option 1 ist immer korrekt
+    }));
+  }
+
+  function showQuestion(data) {
+    document.getElementById("questionSection").style.display = "block";
+    document.getElementById("resultSection").style.display   = "none";
+    document.getElementById("questionText2").textContent     = data.question;
+
+    const container = document.getElementById("optionsContainer");
+    container.innerHTML = "";
+    data.options.forEach(option => {
+      const btn = document.createElement("button");
+      btn.className   = "option-btn";
+      btn.textContent = option;
+      // Klick = Antwort senden
+      btn.onclick = () => {
+        ws.send(JSON.stringify({ type: "answer", answer: option }));
+        container.querySelectorAll("button").forEach(b => b.disabled = true);
+      };
+      container.appendChild(btn);
+    });
+  }
+
+  function showResult(data) {
+    document.getElementById("resultSection").style.display = "block";
+    document.getElementById("correctAnswerText").textContent =
+      "✅ Richtige Antwort: " + data.correctAnswer;
+
+    const tbody = document.getElementById("leaderboardBody");
+    tbody.innerHTML = "";
+    data.leaderboard.forEach((entry, i) => {
+      const row = `<tr><td>${i+1}</td><td>${entry.name}</td><td>${entry.score}</td></tr>`;
+      tbody.innerHTML += row;
+    });
+  }
+
+  function log(msg) {
+    const div = document.getElementById("log");
+    div.innerHTML += "<div>" + new Date().toLocaleTimeString() + ": " + msg + "</div>";
+    div.scrollTop = div.scrollHeight;
+  }
+</script>
+
+</body>
+</html>
